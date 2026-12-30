@@ -1,0 +1,749 @@
+// ---------------------------------------------------------------------
+//  Base (application) view, part 1: the screen and the pen.
+//
+//  g        the game, a frame that is saved as it is:
+//    n        detectives, 3 to 5; number 0 is the player
+//    level    0 to 2
+//    owner    who holds each of the 22 cards, kNcNobody for the answer
+//    size     how many cards each detective holds
+//    pos      where each stands: a square, or kNcRoomCode + a place
+//    out      true for those who made a wrong charge
+//    turn     whose turn it is;  die: the last roll, or 0
+//    stage    'roll    the turn begins
+//             'move    the player has rolled and picks a square
+//             'ask     the player is in a place and has to ask
+//             'answer  a question goes round
+//             'pick    the player has to pick a card to show
+//             'done    the player has asked, and may charge
+//             'over
+//    q        the question: {asker, cards, at (who is to answer)}
+//    told     cards shown before, as from * 1000 + to * 100 + card
+//    know     what each rival knows, see part 2;  facts: see there too
+//    notes    the player's marks, card * 5 + detective:
+//             0 nothing, 1 no, 2 yes, 3 perhaps
+//    log      questions, [asker, person, thing, place, who showed or -1]
+//    lines    what the message on the screen says
+//    winner   a detective, or -1 when the player's charge was wrong
+//  gMarks   distance of each square and place from the player, for a roll
+//  gPanel   cards on show over the deck, or nil
+//  gNoteMode 'notes, 'ask or 'charge;  gPicks: the cards picked there
+//  gToken   changes whenever the game goes on; timers from before see that
+//           theirs is out of date and do nothing
+// ---------------------------------------------------------------------
+
+DefConst('kNcBase, {
+    viewClass: clView,
+    viewFlags: vApplication + vVisible + vClickable,
+    viewFormat: vfFillWhite + vfFrameBlack + vfPen(2),
+    viewJustify: 0,
+    viewBounds: {left: 0, top: 0, right: 240, bottom: 320},
+    ReorientToScreen: ROM_DefRotateFunc,
+
+    stepChildren: [kNcStatusView, kNcBoardView, kNcTrayView, kNcMessageView,
+                   kNcInfoButton, kNcBtn0, kNcBtn1, kNcBtn2, kNcBtn3, kNcCloseBox],
+
+    // ---------------- view lifecycle ----------------
+
+    viewSetupFormScript: func()
+    begin
+        local b := GetAppParams();
+        self.ncBase := self;
+        self.views := Clone({});
+        self.viewBounds := RelBounds(b.appAreaLeft, b.appAreaTop,
+                                     b.appAreaWidth, b.appAreaHeight);
+        self.gLayout := nil;
+        self.gDeck := nil;
+        self.gToken := 0;
+        self.gMarks := nil;
+        self.gPanel := nil;
+        self.gNoteMode := 'notes;
+        self.gPicks := [nil, nil, nil];
+        self.gReady := nil;
+        :InitDeck();
+        :LoadPrefs();
+        if not self.g then :NewGame(3, 0);
+    end,
+
+    // Changing child views while the app is still opening makes the Newton
+    // skip its first full drawing, so that waits until just afterwards.
+    viewSetupDoneScript: func()
+    begin
+        AddDelayedSend(self, 'FirstPaint, [], 50);
+        nil;
+    end,
+
+    FirstPaint: func()
+    begin
+        if not self.views or not self.views.status then return nil;
+        self.gReady := true;
+        :Resume();
+        :Dirty();
+    end,
+
+    viewDrawScript: func()
+    begin
+        local b := :LocalBox();
+        :DrawShape(MakeRect(b.left, b.top, b.right, b.bottom), kNcFrameStyle);
+    end,
+
+    viewQuitScript: func()
+    begin
+        self.gToken := self.gToken + 1;
+        if self.gTextSlip then self.gTextSlip:Close();
+        if self.gPrefsSlip then self.gPrefsSlip:Close();
+        if self.gNoteSlip then self.gNoteSlip:Close();
+        :SavePrefs();
+        self.views := nil;
+        self.g := nil;
+    end,
+
+    // The deck and the hand are as wide as an upright screen; sideways
+    // everything else goes to the right of them.
+    Layout: func()
+    begin
+        local vb, w, h, x, cw, q, btns, step;
+        if self.gLayout then return self.gLayout;
+        vb := self.viewBounds;
+        w := vb.right - vb.left;
+        h := vb.bottom - vb.top;
+        btns := Array(4, nil);
+        if h >= 400 then
+        begin
+            x := (w - 306) div 2;
+            q := {bottomTop: h - 22, infoLeft: 6, btns: btns, tall: true,
+                  status: RelBounds(4, 4, w - 8, 15),
+                  board: RelBounds(x, 21, 306, 210),
+                  tray: RelBounds(x + 1, 235, 304, 56),
+                  message: RelBounds(8, 295, w - 16, h - 26 - 295),
+                  wide: 52, lines: (h - 26 - 295) div 12};
+            step := (w - 54) div 4;
+            for i := 0 to 3 do btns[i] := RelBounds(28 + i * step, h - 22, step - 4, 14);
+        end
+        else
+        begin
+            x := 314;
+            cw := w - x - 6;                    // width of the column beside the deck
+            q := {bottomTop: h - 22, infoLeft: x, btns: btns, tall: nil,
+                  status: RelBounds(x, 5, cw, 15),
+                  board: RelBounds(4, 3, 306, 210),
+                  tray: RelBounds(5, 215, 304, 56),
+                  message: RelBounds(x, 23, cw, h - 66 - 23),
+                  wide: cw div 6, lines: (h - 66 - 23) div 12};
+            step := cw div 2;
+            for i := 0 to 3 do btns[i] := RelBounds(x + i mod 2 * step, h - 62 + i div 2 * 20, step - 4, 14);
+        end;
+        self.gLayout := q;
+        return q;
+    end,
+
+    // ---------------- drawing ----------------
+
+    DrawCanvas: func(v, key)
+    begin
+        if not self.g then return nil;
+        if key = 'board then :DrawBoard(v) else :DrawTray(v);
+        nil;
+    end,
+
+    // The empty deck never changes, so its shapes are made once
+    Deck: func()
+    begin
+        local c := kNcCell;
+        local cells := Array(0, nil);
+        local rooms := Array(0, nil);
+        local doors := Array(0, nil);
+        local x, y;
+        if self.gDeck then return self.gDeck;
+        for sq := 0 to kNcSquares - 1 do
+            if self.walk[sq] then
+            begin
+                x := 1 + sq mod kNcCols * c;
+                y := 1 + sq div kNcCols * c;
+                AddArraySlot(cells, MakeRect(x, y, x + c + 1, y + c + 1));
+            end;
+        foreach r in kNcRooms do
+            AddArraySlot(rooms, MakeRect(1 + r[0] * c, 1 + r[1] * c, 1 + r[2] * c, 1 + r[3] * c));
+        for i := 0 to Length(kNcRooms) - 1 do
+            foreach d in kNcDoors[i] do
+            begin
+                x := 1 + d mod kNcCols * c;
+                y := 1 + d div kNcCols * c;
+                if i = 0 then AddArraySlot(doors, MakeLine(x - 2, y + 2, x - 2, y + c - 5))
+                else if i = 4 then AddArraySlot(doors, MakeLine(x + c - 2, y + 2, x + c - 2, y + c - 5))
+                else if i < 4 then AddArraySlot(doors, MakeLine(x + 2, y - 2, x + c - 5, y - 2))
+                else AddArraySlot(doors, MakeLine(x + 2, y + c - 2, x + c - 5, y + c - 2));
+            end;
+        // the bow and the fins at the stern
+        self.gDeck := [MakePolygon([1, 65, 8, 42, 20, 20, 33, 5, 33, 205, 20, 190, 8, 168, 1, 145, 1, 65]),
+                       [MakePolygon([273, 1, 303, 1, 303, 48, 289, 65, 273, 65, 273, 1]),
+                        MakePolygon([273, 145, 289, 145, 303, 162, 303, 209, 273, 209, 273, 145])],
+                       cells, rooms, doors,
+                       [MakeOval(83, 85, 143, 125), MakeOval(163, 85, 223, 125)]];
+        return self.gDeck;
+    end,
+
+    DrawBoard: func(v)
+    begin
+        local g := self.g;
+        local c := kNcCell;
+        local d := :Deck();
+        local dots := Array(0, nil);
+        local r, x, y;
+        v:DrawShape(d[0], kNcHullStyle);
+        v:DrawShape(d[1], kNcFinStyle);
+        v:DrawShape(MakeRect(65, 65, 241, 145), kNcHullStyle);
+        v:DrawShape(d[2], kNcCellStyle);
+        v:DrawShape(d[3], kNcRoomStyle);
+        v:DrawShape(d[4], kNcDoorStyle);
+        v:DrawShape(d[5], kNcBagStyle);
+        for i := 0 to Length(kNcRooms) - 1 do
+        begin
+            r := kNcRooms[i];
+            x := 1 + r[0] * c;
+            y := 1 + r[1] * c;
+            v:CopyBits(kNcPics[14 + i], x + ((r[2] - r[0]) * c - 28) div 2, y + 3, 0);
+            v:DrawShape(MakeText(kNcNames[14 + i], x + 2, y + 32, x + (r[2] - r[0]) * c - 2, y + 44), kNcTextMid);
+            if self.gMarks then if :InReach(kNcRoomCode + i) then
+                v:DrawShape(MakeRect(x + 2, y + 2, x + (r[2] - r[0]) * c - 2, y + (r[3] - r[1]) * c - 2), kNcRingStyle);
+        end;
+        if self.gMarks then
+        begin
+            for sq := 0 to kNcSquares - 1 do
+                if self.walk[sq] then if :InReach(sq) then
+                begin
+                    x := 1 + sq mod kNcCols * c;
+                    y := 1 + sq div kNcCols * c;
+                    AddArraySlot(dots, MakeOval(x + 5, y + 5, x + 12, y + 12));
+                end;
+            if Length(dots) > 0 then v:DrawShape(dots, kNcBlackStyle);
+        end;
+        if g.die > 0 then :DrawDie(v, 98, 90, g.die);
+        v:DrawShape(MakeText("Halcyon", 163, 99, 223, 111), kNcTextMid);
+        for p := g.n - 1 to 0 by -1 do :DrawToken(v, p);
+        if self.gPanel then :DrawPanel(v);
+        nil;
+    end,
+
+    DrawDie: func(v, x, y, n)
+    begin
+        local pips := Array(0, nil);
+        local at := [];
+        v:DrawShape(MakeRoundRect(x, y, x + 30, y + 30, 8), kNcRoomStyle);
+        if n = 1 then at := [4];
+        if n = 2 then at := [0, 8];
+        if n = 3 then at := [0, 4, 8];
+        if n = 4 then at := [0, 2, 6, 8];
+        if n = 5 then at := [0, 2, 4, 6, 8];
+        if n = 6 then at := [0, 2, 3, 5, 6, 8];
+        foreach a in at do
+            AddArraySlot(pips, MakeOval(x + 5 + a mod 3 * 8, y + 5 + a div 3 * 8, x + 10 + a mod 3 * 8, y + 10 + a div 3 * 8));
+        v:DrawShape(pips, kNcBlackStyle);
+        nil;
+    end,
+
+    // the player is black with a star, the rivals white with a letter
+    DrawToken: func(v, p)
+    begin
+        local at := self.g.pos[p];
+        local r, x, y;
+        if at >= kNcRoomCode then
+        begin
+            r := kNcRooms[at - kNcRoomCode];
+            x := 1 + (r[0] + r[2]) * kNcCell div 2 - self.g.n * 6 + p * 12;
+            y := 1 + r[1] * kNcCell + 46;
+        end
+        else
+        begin
+            x := 2 + at mod kNcCols * kNcCell + p;
+            y := 2 + at div kNcCols * kNcCell;
+        end;
+        if p = 0 then
+        begin
+            v:DrawShape(MakeOval(x, y, x + 14, y + 14), kNcBlackStyle);
+            v:DrawShape(:Star(x + 7, y + 7, 5), kNcLightStyle);
+            return nil;
+        end;
+        v:DrawShape(MakeOval(x, y, x + 14, y + 14), kNcWhiteStyle);
+        v:DrawShape(MakeText(kNcLetters[p], x, y + 1, x + 14, y + 13), kNcTextMid);
+        nil;
+    end,
+
+    Star: func(x, y, r)
+    begin
+        local s := r div 3;
+        return MakePolygon([x, y - r, x + s, y - s, x + r, y, x + s, y + s, x, y + r, x - s, y + s, x - r, y, x - s, y - s, x, y - r]);
+    end,
+
+    // one card, or the three of the answer, over the deck
+    DrawPanel: func(v)
+    begin
+        local cards := self.gPanel;
+        local pw := Length(cards) * 66 + 12;
+        local x := (306 - pw) div 2;
+        local px;
+        v:DrawShape(MakeRect(x - 4, 60, x + pw + 4, 150), kNcBlackStyle);
+        v:DrawShape(MakeRect(x - 2, 62, x + pw + 2, 148), kNcLightStyle);
+        for i := 0 to Length(cards) - 1 do
+        begin
+            px := x + 6 + i * 66;
+            v:DrawShape(MakeRoundRect(px + 2, 67, px + 64, 143, 8), kNcWhiteStyle);
+            v:CopyBits(kNcBigs[cards[i]], px + 9, 73, 0);
+            v:DrawShape(MakeText(kNcNames[cards[i]], px + 4, 125, px + 62, 137), kNcTextMid);
+        end;
+        nil;
+    end,
+
+    Hand: func()
+    begin
+        local list := Array(0, nil);
+        for c := 0 to kNcCards - 1 do if self.g.owner[c] = 0 then AddArraySlot(list, c);
+        return list;
+    end,
+
+    // the player's cards; those that could be shown get a ring
+    DrawTray: func(v)
+    begin
+        local hand := :Hand();
+        local x, y;
+        for i := 0 to Length(hand) - 1 do
+        begin
+            x := i mod 4 * 76;
+            y := i div 4 * 28;
+            v:CopyBits(kNcPics[hand[i]], x, y, 0);
+            v:DrawShape(MakeText(kNcNames[hand[i]], x + 30, y + 8, x + 76, y + 20), kNcText9);
+            if self.g.stage = 'pick then if :Asked(hand[i]) then
+                v:DrawShape(MakeRect(x, y, x + 76, y + 28), kNcRingStyle);
+        end;
+        nil;
+    end,
+
+    Paint: func()
+    begin
+        if not self.views or not self.gReady then return nil;
+        self.views.board:Dirty();
+        self.views.tray:Dirty();
+        :UpdateUI();
+        nil;
+    end,
+
+    Sound: func(snd)
+    begin
+        if self.gSoundOff then return nil;
+        try PlaySound(snd); onexception |evt.ex| do nil;
+        nil;
+    end,
+
+    // ---------------- status, messages, buttons ----------------
+
+    // a new line in the message
+    Say: func(t)
+    begin
+        AddArraySlot(self.g.lines, t & "");
+        if Length(self.g.lines) > 12 then ArrayRemoveCount(self.g.lines, 0, 1);
+        nil;
+    end,
+
+    // more on the last line
+    AndSay: func(t)
+    begin
+        local l := self.g.lines;
+        if Length(l) = 0 then return :Say(t);
+        l[Length(l) - 1] := l[Length(l) - 1] && t;
+        nil;
+    end,
+
+    // the newest lines, as many as fit
+    MessageText: func()
+    begin
+        local q := :Layout();
+        local l := self.g.lines;
+        local room := q.lines;
+        local t := "";
+        local need;
+        for i := Length(l) - 1 to 0 by -1 do
+        begin
+            need := StrLen(l[i]) div q.wide + 1;
+            room := room - need;
+            if room >= 0 or StrLen(t) = 0 then
+                if StrLen(t) = 0 then t := l[i] & "" else t := l[i] & "\n" & t
+            else room := -99;
+        end;
+        return t;
+    end,
+
+    StatusText: func()
+    begin
+        local g := self.g;
+        local s := g.stage;
+        if s = 'over then
+        begin
+            if g.winner = 0 then return "Case solved!";
+            if g.winner < 0 then return "A wrong charge";
+            return kNcPlayers[g.winner] && "wins";
+        end;
+        if s = 'pick then return "Show" && kNcPlayers[g.q.asker] && "a card";
+        if s = 'answer and g.turn = 0 then return "Your question...";
+        if g.turn > 0 then return kNcPlayers[g.turn] & "'s turn";
+        if s = 'move then return "You rolled" && g.die;
+        if s = 'ask then return "Ask a question";
+        if s = 'done then return "Done, or charge?";
+        return "Your turn";
+    end,
+
+    UpdateUI: func()
+    begin
+        local s := self.g.stage;
+        local l := nil;
+        local r := nil;
+        if not self.views or not self.gReady then return nil;
+        SetValue(self.views.status, 'text, :StatusText());
+        SetValue(self.views.message, 'text, :MessageText());
+        if self.g.turn = 0 then
+        begin
+            if s = 'roll then l := "Roll";
+            if s = 'move then l := "Stay";
+            if s = 'ask then l := "Ask";
+            if s = 'done then l := "Done";
+            if l then r := "Charge";
+        end;
+        :SetButton(self.views.left, l);
+        :SetButton(self.views.right, r);
+        nil;
+    end,
+
+    SetButton: func(b, t)
+    begin
+        if t then
+        begin
+            SetValue(b, 'text, t);
+            b:Show();
+        end
+        else b:Hide();
+        nil;
+    end,
+
+    Command: func(cmd, button)
+    begin
+        local gb, items;
+        local s;
+        if not self.g then return nil;
+        s := self.g.stage;
+        if cmd = 'newGame then
+        begin
+            items := Array(0, nil);
+            foreach t in kNcLevels do
+                for i := 2 to 4 do AddArraySlot(items, t & "," && i && "rivals");
+            gb := button:GlobalBox();
+            DoPopup(items, gb.left, Max(0, gb.top - 14 * Length(items)), self);
+        end;
+        if cmd = 'notes then :OpenNotes('notes);
+        if self.g.turn > 0 or s = 'over then return nil;
+        if cmd = 'left then
+        begin
+            if s = 'roll then :Roll();
+            if s = 'move or s = 'done then :NextTurn();
+            if s = 'ask then :OpenNotes('ask);
+        end;
+        if cmd = 'right then if s <> 'answer then :OpenNotes('charge);
+        nil;
+    end,
+
+    pickActionScript: func(index)
+    begin
+        if not self.views then return nil;
+        if self.gNoteSlip then self.gNoteSlip:Close();
+        :NewGame(index mod 3 + 3, index div 3);
+        :Resume();
+        nil;
+    end,
+
+    pickCancelledScript: func() nil,
+
+    // ---------------- the pen ----------------
+
+    CanvasTap: func(key, x, y)
+    begin
+        local g := self.g;
+        local c, r, i, hand;
+        if not g or not self.views or x < 0 or y < 0 then return nil;
+        if key = 'tray then
+        begin
+            i := y div 28 * 4 + x div 76;
+            hand := :Hand();
+            if i < Length(hand) then
+            begin
+                c := hand[i];
+                if g.stage = 'pick then
+                begin
+                    if :Asked(c) then return :PlayerShows(c);
+                    return nil;
+                end;
+                if g.turn = 0 then
+                begin
+                    :Say(kNcAbout[c]);
+                    :UpdateUI();
+                end;
+            end;
+            return nil;
+        end;
+        // the rivals needn't take their time
+        if g.stage = 'answer or (g.stage = 'roll and g.turn > 0) then return :Step(self.gToken);
+        if self.gPanel and g.stage <> 'over then
+        begin
+            self.gPanel := nil;
+            return :Paint();
+        end;
+        if g.stage <> 'move then return nil;
+        c := (x - 1) div kNcCell;
+        r := (y - 1) div kNcCell;
+        if c >= kNcCols or r >= kNcRows then return nil;
+        i := :PlaceAt(c, r);
+        if i and :InReach(i) then return :PlayerMoves(i);
+        nil;
+    end,
+
+    // the square or place at a column and row, or nil
+    PlaceAt: func(c, r)
+    begin
+        local b;
+        if self.walk[r * kNcCols + c] then return r * kNcCols + c;
+        for i := 0 to Length(kNcRooms) - 1 do
+        begin
+            b := kNcRooms[i];
+            if c >= b[0] and c < b[2] and r >= b[1] and r < b[3] then return kNcRoomCode + i;
+        end;
+        return nil;
+    end,
+
+    // ---------------- the notebook ----------------
+
+    // where things are in the notebook: one tall list upright, and three
+    // lists side by side when there is no room for that
+    NoteBox: func(key)
+    begin
+        local w := 20 + 88 + self.g.n * 24;
+        local h := 404;
+        if not :Layout().tall then
+        begin
+            w := :Layout().btns[1].right;
+            if w > 440 then w := 440;
+            h := 242;
+        end;
+        if w < 200 then w := 200;
+        if key = 'slip then return RelBounds(0, 0, w, h);
+        if key = 'title then return RelBounds(8, 6, w - 16, 15);
+        if key = 'grid then return RelBounds(6, 22, w - 12, h - 50);
+        if key = 'close then return RelBounds(8, h - 24, 50, 14);
+        if key = 'log then return RelBounds(66, h - 24, 40, 14);
+        return RelBounds(114, h - 24, 60, 14);
+    end,
+
+    // for each kind of card: left edge, top edge, height of a row, width of
+    // the names and of a column
+    NoteBlock: func(kind)
+    begin
+        local w;
+        if :Layout().tall then return [0, kind * 113, 14, 88, 24];
+        w := :NoteBox('grid).right - 6;
+        w := w div 3;
+        return [kind * w, 6, 21, w - 6 - self.g.n * 15, 15];
+    end,
+
+    DrawNotes: func(v)
+    begin
+        local g := self.g;
+        local n, b, x, y, top, m, right;
+        local grid := Array(0, nil);
+        local no := Array(0, nil);
+        local yes := Array(0, nil);
+        local gone := Array(0, nil);
+        if not g then return nil;
+        n := g.n;
+        for kind := 0 to 2 do
+        begin
+            b := :NoteBlock(kind);
+            right := b[0] + b[3] + n * b[4];
+            top := b[1] + 14;
+            // letters over the columns
+            v:DrawShape(MakeText(kNcKinds[kind], b[0], b[1], b[0] + b[3], b[1] + 12), kNcText9);
+            for p := 0 to n - 1 do
+            begin
+                x := b[0] + b[3] + p * b[4];
+                if p = 0 then v:DrawShape(:Star(x + b[4] div 2, b[1] + 6, 5), kNcBlackStyle)
+                else v:DrawShape(MakeText(kNcLetters[p], x, b[1], x + b[4], b[1] + 12), kNcTextHead);
+            end;
+            for c := kNcFirst[kind] to kNcLast[kind] do
+            begin
+                y := top + (c - kNcFirst[kind]) * b[2];
+                if self.gNoteMode <> 'notes and self.gPicks[kind] = c then
+                    v:DrawShape(MakeRect(b[0], y, b[0] + b[3], y + b[2]), kNcGrayStyle);
+                v:DrawShape(MakeText(kNcNames[c], b[0] + 3, y + (b[2] - 12) div 2, b[0] + b[3], y + (b[2] + 12) div 2), kNcText9);
+                AddArraySlot(grid, MakeLine(b[0], y, right, y));
+                for p := 0 to n - 1 do
+                begin
+                    x := b[0] + b[3] + p * b[4] + b[4] div 2;
+                    m := g.notes[c * 5 + p];
+                    if m = 1 then
+                    begin
+                        AddArraySlot(no, MakeLine(x - 3, y + b[2] div 2 - 3, x + 3, y + b[2] div 2 + 3));
+                        AddArraySlot(no, MakeLine(x - 3, y + b[2] div 2 + 3, x + 3, y + b[2] div 2 - 3));
+                    end;
+                    if m = 2 then
+                    begin
+                        AddArraySlot(yes, MakeOval(x - 4, y + b[2] div 2 - 4, x + 5, y + b[2] div 2 + 5));
+                        // somebody holds it, so it isn't the answer
+                        AddArraySlot(gone, MakeLine(b[0] + 2, y + b[2] div 2, b[0] + b[3] - 8, y + b[2] div 2));
+                    end;
+                    if m = 3 then v:DrawShape(MakeText("?", x - b[4] div 2, y + (b[2] - 12) div 2, x + b[4] div 2, y + (b[2] + 12) div 2), kNcTextMid);
+                end;
+            end;
+            y := top + (kNcLast[kind] - kNcFirst[kind] + 1) * b[2];
+            AddArraySlot(grid, MakeLine(b[0], y, right, y));
+            for p := 0 to n do AddArraySlot(grid, MakeLine(b[0] + b[3] + p * b[4], top, b[0] + b[3] + p * b[4], y));
+        end;
+        v:DrawShape(grid, kNcFaintStyle);
+        if Length(no) > 0 then v:DrawShape(no, kNcLineStyle);
+        if Length(gone) > 0 then v:DrawShape(gone, kNcLineStyle);
+        if Length(yes) > 0 then v:DrawShape(yes, kNcBlackStyle);
+        // the picked cards stand out in black and white too
+        if self.gNoteMode <> 'notes then
+            for kind := 0 to 2 do
+                if self.gPicks[kind] then
+                begin
+                    b := :NoteBlock(kind);
+                    y := b[1] + 14 + (self.gPicks[kind] - kNcFirst[kind]) * b[2];
+                    v:DrawShape(MakeRect(b[0], y, b[0] + b[3], y + b[2] + 1), {penSize: 2, penPattern: vfBlack, fillPattern: vfNone});
+                end;
+        nil;
+    end,
+
+    NoteTap: func(x, y)
+    begin
+        local g := self.g;
+        local b, c, p;
+        if not g then return nil;
+        for kind := 0 to 2 do
+        begin
+            b := :NoteBlock(kind);
+            if x >= b[0] and x < b[0] + b[3] + g.n * b[4] and y >= b[1] + 14 then
+            begin
+                c := kNcFirst[kind] + (y - b[1] - 14) div b[2];
+                if c <= kNcLast[kind] then
+                begin
+                    if x >= b[0] + b[3] then
+                    begin
+                        p := (x - b[0] - b[3]) div b[4];
+                        g.notes[c * 5 + p] := (g.notes[c * 5 + p] + 1) mod 4;
+                    end
+                    // the place of a question is where the player stands
+                    else if self.gNoteMode = 'charge or (self.gNoteMode = 'ask and kind < 2) then
+                        self.gPicks[kind] := c;
+                    if self.gNoteView then self.gNoteView:Dirty();
+                    return nil;
+                end;
+            end;
+        end;
+        nil;
+    end,
+
+    NoteTitle: func()
+    begin
+        if self.gNoteMode = 'ask then return "Tap a person and a thing, then Ask";
+        if self.gNoteMode = 'charge then return "Tap all three, then Charge";
+        return "Notebook";
+    end,
+
+    NoteButton: func()
+    begin
+        if self.gNoteMode = 'ask then return "Ask";
+        return "Charge";
+    end,
+
+    OpenNotes: func(mode)
+    begin
+        local slip;
+        if not self.views then return nil;
+        if self.gNoteSlip then self.gNoteSlip:Close();
+        self.gNoteMode := mode;
+        self.gPicks := [nil, nil, nil];
+        self.gPicks := Clone(self.gPicks);
+        if mode = 'ask then self.gPicks[2] := 14 + self.g.pos[0] - kNcRoomCode;
+        slip := BuildContext(kNcNoteSlip);
+        slip.ncBase := self;
+        slip:Open();
+        self.gNoteSlip := slip;
+        nil;
+    end,
+
+    NotesClosed: func()
+    begin
+        self.gNoteSlip := nil;
+        self.gNoteView := nil;
+        self.gNoteTitle := nil;
+        self.gNoteMode := 'notes;
+        nil;
+    end,
+
+    CloseNotes: func()
+    begin
+        if self.gNoteSlip then self.gNoteSlip:Close();
+        nil;
+    end,
+
+    // the third button of the notebook
+    NoteGo: func()
+    begin
+        local mode := self.gNoteMode;
+        local p := self.gPicks;
+        if mode = 'notes then return :CloseNotes();
+        if not p[0] or not p[1] or not p[2] then
+        begin
+            :Sound(kNcStepSnd);
+            if self.gNoteTitle then
+                if mode = 'ask then SetValue(self.gNoteTitle, 'text, "Still to pick: a person and a thing")
+                else SetValue(self.gNoteTitle, 'text, "Pick a person, a thing, a place");
+            return nil;
+        end;
+        :CloseNotes();
+        if mode = 'ask then :PlayerAsks(p[0], p[1]) else :PlayerCharges(p);
+        nil;
+    end,
+
+    NotesChanged: func()
+    begin
+        if self.gNoteView then self.gNoteView:Dirty();
+        nil;
+    end,
+
+    // the questions so far, the newest first
+    ShowLog: func()
+    begin
+        local pages := Array(0, nil);
+        local log := self.g.log;
+        local t := "";
+        local many := 0;
+        local e, p;
+        for i := Length(log) - 1 to 0 by -1 do
+        begin
+            e := log[i];
+            t := t & kNcPlayers[e[0]] & ":" && kNcNames[e[1]] & "," && kNcNames[e[2]] & "," && kNcNames[e[3]] & ".";
+            p := (e[0] + 1) mod self.g.n;
+            while p <> e[0] and p <> e[4] do
+            begin
+                t := t && kNcPlayers[p] && "no.";
+                p := (p + 1) mod self.g.n;
+            end;
+            if e[4] >= 0 then t := t && kNcPlayers[e[4]] && "showed.";
+            t := t & "\n";
+            many := many + 1;
+            if many = 7 or i = 0 then
+            begin
+                AddArraySlot(pages, t);
+                t := "";
+                many := 0;
+            end;
+        end;
+        if Length(pages) = 0 then AddArraySlot(pages, "Nobody has asked anything yet.");
+        :ShowPages("Questions, newest first", pages);
+        nil;
+    end,

@@ -1,0 +1,739 @@
+
+    // =================================================================
+    //  Part 2: the rules, and the rival detectives
+    // =================================================================
+
+    InitDeck: func()
+    begin
+        local c, r, n, ways;
+        self.walk := Array(kNcSquares, nil);        // true for a gangway
+        self.near := Array(kNcSquares, nil);        // the gangway squares beside each one
+        self.doorOf := Array(kNcSquares, nil);      // the place that a square is in front of
+        for sq := 0 to kNcSquares - 1 do
+        begin
+            c := sq mod kNcCols;
+            r := sq div kNcCols;
+            if c >= 4 and c <= 14 then
+            begin
+                if r = 4 or r = 8 then self.walk[sq] := true;
+                if r > 4 and r < 8 and (c - 4) mod 5 = 0 then self.walk[sq] := true;
+            end;
+        end;
+        ways := [1, -1, kNcCols, -kNcCols];
+        for sq := 0 to kNcSquares - 1 do
+            if self.walk[sq] then
+            begin
+                n := Array(0, nil);
+                foreach w in ways do if self.walk[sq + w] then AddArraySlot(n, sq + w);
+                self.near[sq] := n;
+            end;
+        for i := 0 to Length(kNcDoors) - 1 do
+            foreach d in kNcDoors[i] do self.doorOf[d] := i;
+        nil;
+    end,
+
+    // It changes no views, so it can be used while the application opens.
+    NewGame: func(n, level)
+    begin
+        local g := Clone({n: n, level: level, owner: nil, size: nil, pos: nil, out: nil, turn: 0, die: 0,
+                          stage: 'roll, q: nil, told: nil, know: nil, facts: nil, notes: nil, log: nil,
+                          lines: nil, winner: nil});
+        local deck := Array(0, nil);
+        local at := Random(0, n - 1);
+        local i, k;
+        g.owner := Array(kNcCards, kNcNobody);
+        g.size := Array(n, 0);
+        g.pos := Array(n, kNcStart);
+        g.out := Array(n, nil);
+        g.told := Array(0, nil);
+        g.know := Array(n, nil);
+        g.facts := Array(n, nil);
+        g.notes := Array(kNcCards * 5, 0);
+        g.log := Array(0, nil);
+        g.lines := Array(0, nil);
+        self.g := g;
+        // one card of each kind goes aside, the others round the table
+        for kind := 0 to 2 do
+        begin
+            k := Random(kNcFirst[kind], kNcLast[kind]);
+            for c := kNcFirst[kind] to kNcLast[kind] do if c <> k then AddArraySlot(deck, c);
+        end;
+        k := Length(deck);
+        while k > 0 do
+        begin
+            i := Random(0, k - 1);
+            g.owner[deck[i]] := at;
+            g.size[at] := g.size[at] + 1;
+            at := (at + 1) mod n;
+            k := k - 1;
+            deck[i] := deck[k];
+        end;
+        for c := 0 to kNcCards - 1 do if g.owner[c] = 0 then :NoteYes(c, 0) else g.notes[c * 5] := 1;
+        for p := 1 to n - 1 do
+        begin
+            k := Array(kNcCards * 6, 0);
+            g.know[p] := k;
+            g.facts[p] := Array(0, nil);
+            for c := 0 to kNcCards - 1 do
+                if g.owner[c] = p then :Learn(p, c, p, 1) else :Learn(p, c, p, -1);
+        end;
+        g.turn := Random(0, n - 1);
+        :Say("The Storm Pearl is gone!" && kNcPlayers[g.turn] && :Verb(g.turn, "go", "goes") && "first.");
+        nil;
+    end,
+
+    Verb: func(p, mine, theirs)
+    begin
+        if p = 0 then return mine;
+        return theirs;
+    end,
+
+    // the player's notebook: p holds the card, so nobody else does
+    NoteYes: func(c, p)
+    begin
+        for o := 0 to self.g.n - 1 do self.g.notes[c * 5 + o] := 1;
+        self.g.notes[c * 5 + p] := 2;
+        nil;
+    end,
+
+    // ---------------- moving ----------------
+
+    // How far every square and place is from one of them.  Places come after
+    // the squares; nil is out of the question.
+    Distances: func(from)
+    begin
+        local dist := Array(kNcSquares + 8, nil);
+        local queue := Array(0, nil);
+        local at := 0;
+        local sq, room;
+        if from >= kNcRoomCode then
+            foreach d in kNcDoors[from - kNcRoomCode] do
+            begin
+                dist[d] := 1;
+                AddArraySlot(queue, d);
+            end
+        else
+        begin
+            dist[from] := 0;
+            AddArraySlot(queue, from);
+        end;
+        while at < Length(queue) do
+        begin
+            sq := queue[at];
+            at := at + 1;
+            foreach s in self.near[sq] do
+                if not dist[s] then
+                begin
+                    dist[s] := dist[sq] + 1;
+                    AddArraySlot(queue, s);
+                end;
+            room := self.doorOf[sq];
+            if room then if not dist[kNcSquares + room] then dist[kNcSquares + room] := dist[sq] + 1;
+        end;
+        if from >= kNcRoomCode then
+        begin
+            room := from - kNcRoomCode;
+            dist[kNcSquares + room] := nil;         // nobody asks in one place twice running
+            if room = kNcLiftA then dist[kNcSquares + kNcLiftB] := 1;
+            if room = kNcLiftB then dist[kNcSquares + kNcLiftA] := 1;
+        end;
+        return dist;
+    end,
+
+    // can the player get there with this roll?
+    InReach: func(where)
+    begin
+        local d;
+        if where >= kNcRoomCode then where := where - kNcRoomCode + kNcSquares;
+        d := self.gMarks[where];
+        if not d then return nil;
+        return d > 0 and d <= self.g.die;
+    end,
+
+    // ---------------- the course of a game ----------------
+
+    // Go on from whatever state the game is in: after each step, after
+    // starting a game and after opening the application
+    Resume: func()
+    begin
+        local g := self.g;
+        self.gToken := self.gToken + 1;
+        self.gMarks := nil;
+        if g.stage <> 'done then self.gPanel := nil;
+        if g.stage = 'move then self.gMarks := :Distances(g.pos[0]);
+        if g.stage = 'over then self.gPanel := :Answers();
+        :Paint();
+        if g.stage = 'answer then AddDelayedSend(self, 'Step, [self.gToken], kNcAnswerWait);
+        if g.stage = 'roll and g.turn > 0 then AddDelayedSend(self, 'Step, [self.gToken], kNcTurnWait);
+        nil;
+    end,
+
+    // the three cards that nobody holds
+    Answers: func()
+    begin
+        local list := Array(0, nil);
+        for c := 0 to kNcCards - 1 do if self.g.owner[c] = kNcNobody then AddArraySlot(list, c);
+        return list;
+    end,
+
+    // the next thing that happens by itself
+    Step: func(token)
+    begin
+        if token <> self.gToken or not self.views or not self.g then return nil;
+        if self.g.stage = 'answer then return :NextAnswer();
+        if self.g.stage = 'roll and self.g.turn > 0 then return :RivalTurn();
+        nil;
+    end,
+
+    NextTurn: func()
+    begin
+        local g := self.g;
+        self.gPanel := nil;
+        repeat g.turn := (g.turn + 1) mod g.n until not g.out[g.turn];
+        g.stage := 'roll;
+        g.q := nil;
+        if g.turn = 0 then
+        begin
+            :Say("Your turn: tap Roll.");
+            :Sound(kNcBellSnd);
+        end;
+        :Resume();
+        nil;
+    end,
+
+    Roll: func()
+    begin
+        local g := self.g;
+        g.die := Random(1, 6);
+        g.stage := 'move;
+        ArrayRemoveCount(g.lines, 0, Length(g.lines));
+        :Say("You roll" && g.die & ". Tap a marked square or place.");
+        :Sound(kNcDieSnd);
+        :Resume();
+        nil;
+    end,
+
+    PlayerMoves: func(where)
+    begin
+        local g := self.g;
+        g.pos[0] := where;
+        :Sound(kNcStepSnd);
+        if where < kNcRoomCode then return :NextTurn();
+        g.stage := 'ask;
+        :Say("You enter:" && kNcNames[14 + where - kNcRoomCode] & ". Whom do you suspect, and what was it hidden in?");
+        :Resume();
+        :OpenNotes('ask);
+        nil;
+    end,
+
+    PlayerAsks: func(man, thing)
+    begin
+        if self.g.stage <> 'ask then return nil;
+        :AskAll(0, man, thing, 14 + self.g.pos[0] - kNcRoomCode);
+    end,
+
+    PlayerCharges: func(p)
+    begin
+        if self.g.turn > 0 or self.g.stage = 'over or self.g.stage = 'answer then return nil;
+        :Charge(0, p[0], p[1], p[2]);
+    end,
+
+    // a question goes round, starting with the next detective
+    AskAll: func(asker, man, thing, place)
+    begin
+        local g := self.g;
+        g.q := {asker: asker, cards: [man, thing, place], at: (asker + 1) mod g.n};
+        g.q := DeepClone(g.q);
+        g.stage := 'answer;
+        :Say(kNcPlayers[asker] && :Verb(asker, "ask:", "asks:") && kNcNames[man] & "," && kNcNames[thing] & "," && kNcNames[place] & "?");
+        :Sound(kNcCardSnd);
+        :Resume();
+        nil;
+    end,
+
+    // is this one of the cards in the question?
+    Asked: func(c)
+    begin
+        local q := self.g.q;
+        if not q then return nil;
+        foreach x in q.cards do if x = c then return true;
+        return nil;
+    end,
+
+    // the next detective shows a card or has none
+    NextAnswer: func()
+    begin
+        local g := self.g;
+        local q := g.q;
+        local p := q.at;
+        local have;
+        if p = q.asker then return :Answered(-1, nil);
+        have := Array(0, nil);
+        foreach c in q.cards do if g.owner[c] = p then AddArraySlot(have, c);
+        if Length(have) = 0 then
+        begin
+            :AndSay(kNcPlayers[p] & :Verb(p, " have none.", ": no."));
+            :HeardNo(p, q.cards);
+            q.at := (p + 1) mod g.n;
+            :Resume();
+            return nil;
+        end;
+        if p = 0 then
+        begin
+            if Length(have) = 1 then return :PlayerShows(have[0]);
+            g.stage := 'pick;
+            :Say("Tap the card that you want to show" && kNcPlayers[q.asker] & ".");
+            :Sound(kNcBellSnd);
+            :Resume();
+            return nil;
+        end;
+        :Answered(p, :PickToShow(p, q.asker, have));
+        nil;
+    end,
+
+    PlayerShows: func(c)
+    begin
+        :Say("You show" && kNcPlayers[self.g.q.asker] & ":" && kNcNames[c] & ".");
+        :Answered(0, c);
+        nil;
+    end,
+
+    // The end of a question: p showed card c, or p is -1 and nobody did
+    Answered: func(p, c)
+    begin
+        local g := self.g;
+        local q := g.q;
+        AddArraySlot(g.log, [q.asker, q.cards[0], q.cards[1], q.cards[2], p]);
+        if Length(g.log) > kNcLogMax then ArrayRemoveCount(g.log, 0, 1);
+        if p >= 0 then
+        begin
+            :HeardYes(p, q.asker, q.cards, c);
+            :Sound(kNcCardSnd);
+        end;
+        if q.asker = 0 then
+        begin
+            g.stage := 'done;
+            if p >= 0 then
+            begin
+                :NoteYes(c, p);
+                :NotesChanged();
+                :AndSay(kNcPlayers[p] && "shows you:" && kNcNames[c] & ".");
+                self.gPanel := [c];
+            end
+            else :AndSay("Nobody can show you a card!");
+            :Resume();
+            return nil;
+        end;
+        if p > 0 then :AndSay(kNcPlayers[p] && "shows a card.");
+        if p < 0 then :AndSay("Nobody shows a card!");
+        // a rival who now knows everything says so at once
+        if :Solution(q.asker) then
+        begin
+            c := :Solution(q.asker);
+            return :Charge(q.asker, c[0], c[1], c[2]);
+        end;
+        :NextTurn();
+        nil;
+    end,
+
+    Charge: func(asker, man, thing, place)
+    begin
+        local g := self.g;
+        local right := g.owner[man] = kNcNobody and g.owner[thing] = kNcNobody and g.owner[place] = kNcNobody;
+        local n := g.level * 2;
+        :Say(kNcPlayers[asker] && :Verb(asker, "charge:", "charges:") && kNcNames[man] & "," && kNcNames[thing] & "," && kNcNames[place] & "!");
+        if not right and asker > 0 then
+        begin
+            :AndSay("That is wrong." && kNcPlayers[asker] && "only answers from now on.");
+            g.out[asker] := true;
+            :Sound(kNcLoseSnd);
+            :NextTurn();
+            return nil;
+        end;
+        g.stage := 'over;
+        g.winner := asker;
+        if not right then g.winner := -1;
+        if g.winner = 0 then
+        begin
+            self.gScore[n] := self.gScore[n] + 1;
+            :AndSay("You are right! The Storm Pearl is found.");
+            :Sound(kNcWinSnd);
+        end
+        else
+        begin
+            self.gScore[n + 1] := self.gScore[n + 1] + 1;
+            if asker = 0 then :AndSay("That is wrong. The true answer is on the deck.")
+            else :AndSay("That is right.");
+            :Sound(kNcLoseSnd);
+        end;
+        :Say(kNcLevels[g.level] & ": you have solved" && self.gScore[n] && "and missed" && self.gScore[n + 1] & ". Tap New to play again.");
+        :SavePrefs();
+        :Resume();
+        nil;
+    end,
+
+    // ---------------- what everybody learns ----------------
+    //
+    // A rival never looks at the cards of others.  What it knows is an
+    // array with, for each card, a number for each of the five detectives
+    // and for "nobody": 1 has it, -1 doesn't, 0 can't tell.  They
+    // don't always listen to those who had nothing to show (kNcHeed).  Hard
+    // ones do, know how many cards everybody has, and remember each card
+    // shown to somebody else, as a fact: [who, one, or two, or three].
+
+    Learn: func(r, c, o, v)
+    begin
+        local k := self.g.know[r];
+        if k[c * 6 + o] <> 0 then return nil;
+        k[c * 6 + o] := v;
+        if v = 1 then
+            for i := 0 to 5 do if k[c * 6 + i] = 0 then k[c * 6 + i] := -1;
+        return true;
+    end,
+
+    // p had none of the cards
+    HeardNo: func(p, cards)
+    begin
+        local g := self.g;
+        for r := 1 to g.n - 1 do
+            if Random(1, 100) <= kNcHeed[g.level] then
+                foreach c in cards do :Learn(r, c, p, -1);
+        if p > 0 and not self.gPassOff then
+        begin
+            foreach c in cards do
+                if g.notes[c * 5 + p] = 0 or g.notes[c * 5 + p] = 3 then g.notes[c * 5 + p] := 1;
+            :NotesChanged();
+        end;
+        nil;
+    end,
+
+    // p showed card c to asker; the others only know that it was one of three
+    HeardYes: func(p, asker, cards, c)
+    begin
+        local g := self.g;
+        AddArraySlot(g.told, p * 1000 + asker * 100 + c);
+        if asker > 0 then :Learn(asker, c, p, 1);
+        if g.level = 2 then
+            for r := 1 to g.n - 1 do
+                if r <> asker and r <> p then AddArraySlot(g.facts[r], [p, cards[0], cards[1], cards[2]]);
+        nil;
+    end,
+
+    // everything that follows from what a rival knows
+    Deduce: func(r)
+    begin
+        local g := self.g;
+        local k := g.know[r];
+        local facts := g.facts[r];
+        local more, yes, blank, last, v, o, i, f;
+        repeat
+            more := nil;
+            // everybody's card but one's is that one's
+            for c := 0 to kNcCards - 1 do
+            begin
+                yes := nil;
+                blank := 0;
+                for j := 0 to g.n do
+                begin
+                    o := j;
+                    if j = g.n then o := kNcNobody;
+                    v := k[c * 6 + o];
+                    if v = 1 then yes := true;
+                    if v = 0 then
+                    begin
+                        blank := blank + 1;
+                        last := o;
+                    end;
+                end;
+                if not yes and blank = 1 then
+                begin
+                    :Learn(r, c, last, 1);
+                    more := true;
+                end;
+            end;
+            // one card of each kind is nobody's
+            for kind := 0 to 2 do
+                if :DeduceCount(r, kNcNobody, kNcFirst[kind], kNcLast[kind], 1) then more := true;
+            // and everybody has so many
+            if g.level = 2 then
+                for p := 0 to g.n - 1 do
+                    if :DeduceCount(r, p, 0, kNcCards - 1, g.size[p]) then more := true;
+            for j := Length(facts) - 1 to 0 by -1 do
+            begin
+                f := facts[j];
+                yes := nil;
+                blank := 0;
+                for z := 1 to 3 do
+                begin
+                    v := k[f[z] * 6 + f[0]];
+                    if v = 1 then yes := true;
+                    if v = 0 then
+                    begin
+                        blank := blank + 1;
+                        last := f[z];
+                    end;
+                end;
+                if not yes and blank = 1 then
+                begin
+                    :Learn(r, last, f[0], 1);
+                    yes := true;
+                    more := true;
+                end;
+                if yes then ArrayRemoveCount(facts, j, 1);
+            end;
+        until not more;
+        nil;
+    end,
+
+    // o has exactly this many of the cards from a to z
+    DeduceCount: func(r, o, a, z, many)
+    begin
+        local k := self.g.know[r];
+        local yes := 0;
+        local blank := 0;
+        local v, fill;
+        for c := a to z do
+        begin
+            v := k[c * 6 + o];
+            if v = 1 then yes := yes + 1;
+            if v = 0 then blank := blank + 1;
+        end;
+        if blank = 0 then return nil;
+        if yes = many then fill := -1
+        else if yes + blank = many then fill := 1
+        else return nil;
+        for c := a to z do :Learn(r, c, o, fill);
+        return true;
+    end,
+
+    // the three cards, when a rival is certain of them
+    Solution: func(r)
+    begin
+        local k := self.g.know[r];
+        local list := Array(3, nil);
+        :Deduce(r);
+        for kind := 0 to 2 do
+        begin
+            for c := kNcFirst[kind] to kNcLast[kind] do
+                if k[c * 6 + kNcNobody] = 1 then list[kind] := c;
+            if not list[kind] then return nil;
+        end;
+        return list;
+    end,
+
+    // ---------------- the rivals ----------------
+
+    // the cards of a kind that may still be nobody's
+    Suspects: func(r, kind)
+    begin
+        local k := self.g.know[r];
+        local list := Array(0, nil);
+        for c := kNcFirst[kind] to kNcLast[kind] do
+            if k[c * 6 + kNcNobody] >= 0 then AddArraySlot(list, c);
+        return list;
+    end,
+
+    RivalTurn: func()
+    begin
+        local g := self.g;
+        local r := g.turn;
+        local s := :Solution(r);
+        local a, b, d;
+        if s then return :Charge(r, s[0], s[1], s[2]);
+        if g.level = 0 then
+        begin
+            // an impatient one may take a chance between two answers
+            a := :Suspects(r, 0);
+            b := :Suspects(r, 1);
+            d := :Suspects(r, 2);
+            if Length(a) * Length(b) * Length(d) <= 2 and Random(0, 3) = 0 then
+                return :Charge(r, a[Random(0, Length(a) - 1)], b[Random(0, Length(b) - 1)], d[Random(0, Length(d) - 1)]);
+        end;
+        g.die := Random(1, 6);
+        g.pos[r] := :WhereTo(r);
+        if g.pos[r] < kNcRoomCode then
+        begin
+            :Say(kNcPlayers[r] && "rolls" && g.die && "and walks on.");
+            :Sound(kNcStepSnd);
+            return :NextTurn();
+        end;
+        :AskAll(r, :WhatToAsk(r, 0), :WhatToAsk(r, 1), 14 + g.pos[r] - kNcRoomCode);
+        nil;
+    end,
+
+    // Where a rival goes: a place it can still learn about, or any place
+    // that it can reach now
+    WhereTo: func(r)
+    begin
+        local g := self.g;
+        local k := g.know[r];
+        local dist := :Distances(g.pos[r]);
+        local open := Length(:Suspects(r, 2)) > 1;
+        local best := nil;
+        local top, d, v, at;
+        for i := 0 to 7 do
+        begin
+            d := dist[kNcSquares + i];
+            if d then
+            begin
+                v := 0;
+                if k[(14 + i) * 6 + r] = 1 then v := 2;
+                if k[(14 + i) * 6 + kNcNobody] = 1 then v := 2;
+                if open and k[(14 + i) * 6 + kNcNobody] = 0 then v := 6;
+                if g.level = 0 then v := v div 2;
+                if d <= g.die then v := v + 4 else v := v - (d - g.die + 3) div 4 * 2;
+                v := v * 10 + Random(0, 9);
+                if not best or v > top then
+                begin
+                    best := i;
+                    top := v;
+                end;
+            end;
+        end;
+        if dist[kNcSquares + best] <= g.die then return kNcRoomCode + best;
+        // back from the nearest door until the roll is enough
+        at := nil;
+        foreach x in kNcDoors[best] do
+            if not at or dist[x] < dist[at] then at := x;
+        while dist[at] > g.die do
+        begin
+            d := dist[at] - 1;
+            v := nil;
+            foreach x in self.near[at] do if dist[x] = d then v := x;
+            at := v;
+        end;
+        return at;
+    end,
+
+    // a card of this kind to ask about
+    WhatToAsk: func(r, kind)
+    begin
+        local g := self.g;
+        local k := g.know[r];
+        local list := :Suspects(r, kind);
+        local best, top, v;
+        if g.level = 0 and Random(0, 3) = 0 then return Random(kNcFirst[kind], kNcLast[kind]);
+        if Length(list) = 1 then
+        begin
+            // nothing more to learn, and one's own cards don't get in the way
+            for c := kNcFirst[kind] to kNcLast[kind] do if k[c * 6 + r] = 1 then AddArraySlot(list, c);
+            return list[Random(0, Length(list) - 1)];
+        end;
+        if g.level < 2 then return list[Random(0, Length(list) - 1)];
+        // the one that the fewest can still have
+        best := nil;
+        foreach c in list do
+        begin
+            v := Random(0, 14);
+            for p := 0 to g.n - 1 do if k[c * 6 + p] = -1 then v := v + 10;
+            if not best or v > top then
+            begin
+                best := c;
+                top := v;
+            end;
+        end;
+        return best;
+    end,
+
+    // which card to show: one that the other has seen before, if possible
+    PickToShow: func(p, asker, have)
+    begin
+        if self.g.level > 0 then
+            foreach c in have do
+                foreach t in self.g.told do if t = p * 1000 + asker * 100 + c then return c;
+        return have[Random(0, Length(have) - 1)];
+    end,
+
+    // ---------------- windows ----------------
+
+    ShowPages: func(title, pages)
+    begin
+        local slip;
+        if not self.views then return nil;
+        if self.gTextSlip then self.gTextSlip:Close();
+        self.gSlipTitle := title & "";
+        self.gPages := pages;
+        self.gPageNo := 0;
+        slip := BuildContext(kNcTextSlip);
+        slip.ncBase := self;
+        slip:Open();
+        self.gTextSlip := slip;
+        nil;
+    end,
+
+    PageButton: func()
+    begin
+        if self.gPageNo < Length(self.gPages) - 1 then return "Next";
+        return "OK";
+    end,
+
+    NextPage: func(btn)
+    begin
+        if self.gPageNo >= Length(self.gPages) - 1 then
+        begin
+            if self.gTextSlip then self.gTextSlip:Close();
+            return nil;
+        end;
+        self.gPageNo := self.gPageNo + 1;
+        if self.gPageView then SetValue(self.gPageView, 'text, self.gPages[self.gPageNo]);
+        SetValue(btn, 'text, :PageButton());
+    end,
+
+    ShowPrefs: func()
+    begin
+        local slip;
+        if self.gPrefsSlip then return nil;
+        slip := BuildContext(kNcPrefsSlip);
+        slip.ncBase := self;
+        slip:Open();
+        self.gPrefsSlip := slip;
+        nil;
+    end,
+
+    PrefsApply: func()
+    begin
+        if self.gSoundBox then self.gSoundOff := not self.gSoundBox.viewValue;
+        if self.gPassBox then self.gPassOff := not self.gPassBox.viewValue;
+        self.gSoundBox := nil;
+        self.gPassBox := nil;
+        :SavePrefs();
+    end,
+
+    // ---------------- saving ----------------
+
+    LoadPrefs: func()
+    begin
+        self.g := nil;
+        self.gScore := Array(6, 0);
+        self.gSoundOff := nil;
+        self.gPassOff := nil;
+        try SetRandomSeed(Ticks()); onexception |evt.ex| do nil;
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({score: nil}));
+            if prefs.score then
+            begin
+                self.gScore := DeepClone(prefs.score);
+                self.gSoundOff := prefs.soundOff;
+                self.gPassOff := prefs.passOff;
+                self.g := DeepClone(prefs.game);
+            end;
+        end
+        onexception |evt.ex| do nil;
+    end,
+
+    SavePrefs: func()
+    begin
+        try
+        begin
+            local prefs := GetAppPrefs(kAppSymbol, Clone({score: nil}));
+            prefs.score := DeepClone(self.gScore);
+            prefs.soundOff := self.gSoundOff;
+            prefs.passOff := self.gPassOff;
+            prefs.game := DeepClone(self.g);
+            EntryChangeXmit(prefs, kAppSymbol);
+        end
+        onexception |evt.ex| do nil;
+        nil;
+    end
+});

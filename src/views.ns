@@ -1,0 +1,306 @@
+// =====================================================================
+//  NewtonCaper  -  NewtonScript source for NTK 1.6.x
+//  Target: MessagePad 2000/2100 (Newton OS 2.1), works in Einstein.
+//
+//  The Storm Pearl has vanished aboard the airship Halcyon.  A game of
+//  questions, cards and deduction against two to four rival detectives.
+//
+//  HOW TO BUILD: see README.md.  NewtonCaper.ns and NewtonCaper.f are
+//  put together from src/ by pkg/join.py; change the files in src/.
+//  The text file goes ABOVE the layout in the NTK project, and the
+//  layout's base view (a plain clView) gets this one-line afterScript:
+//
+//      foreach slot, val in kNcBase do thisView.(slot) := val;
+//
+//  Plain ASCII on purpose (NTK reads MacRoman text files).
+// =====================================================================
+
+// Version shown in About. Bumped with every change; see CHANGELOG.md.
+DefConst('kNcVersion, "0.5.0");
+
+DefConst('kNcFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
+DefConst('kNcHullStyle,  {penSize: 2, penPattern: vfBlack, fillPattern: kRGB_Gray4});
+DefConst('kNcFinStyle,   {penSize: 2, penPattern: vfBlack, fillPattern: kRGB_Gray8});
+DefConst('kNcRoomStyle,  {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
+DefConst('kNcCellStyle,  {penSize: 1, penPattern: kRGB_Gray4, fillPattern: vfWhite});
+DefConst('kNcBagStyle,   {penSize: 1, penPattern: vfBlack, fillPattern: kRGB_Gray2});
+DefConst('kNcDoorStyle,  {penSize: 4, penPattern: vfWhite});
+DefConst('kNcBlackStyle, {penSize: 1, penPattern: vfBlack, fillPattern: vfBlack});
+DefConst('kNcWhiteStyle, {penSize: 1, penPattern: vfBlack, fillPattern: vfWhite});
+DefConst('kNcLightStyle, {penSize: 1, penPattern: vfWhite, fillPattern: vfWhite});
+DefConst('kNcGrayStyle,  {penSize: 1, penPattern: kRGB_Gray3, fillPattern: kRGB_Gray3});
+DefConst('kNcLineStyle,  {penSize: 1, penPattern: vfBlack});
+DefConst('kNcFaintStyle, {penSize: 1, penPattern: kRGB_Gray6});
+DefConst('kNcMarkStyle,  {penSize: 2, penPattern: vfBlack});
+DefConst('kNcRingStyle,  {penSize: 3, penPattern: vfBlack, fillPattern: vfNone});
+DefConst('kNcText9,      {font: ROM_fontSystem9});
+DefConst('kNcTextMid,    {font: ROM_fontSystem9, justification: 'center});
+DefConst('kNcTextBold,   {font: ROM_fontSystem10Bold});
+DefConst('kNcTextHead,   {font: ROM_fontSystem10Bold, justification: 'center});
+
+// Cards: 0-6 people, 7-13 things, 14-21 places
+DefConst('kNcCards, 22);
+DefConst('kNcFirst, [0, 7, 14]);
+DefConst('kNcLast, [6, 13, 21]);
+DefConst('kNcNames, ["Bram", "Odile", "Fitch", "Ingrid", "Tobias", "Zuri", "Pascal",
+    "Cello", "Teapot", "Hatbox", "Birdcage", "Globe", "Loaf", "Umbrella",
+    "Bridge", "Archive", "Aviary", "Theater", "Engines", "Mailroom", "Sail loft", "Baths"]);
+DefConst('kNcAbout, ["Bram, the stoker.", "Odile, the singer.", "Fitch, the juggler.", "Ingrid, the botanist.",
+    "Tobias, the clockmaker.", "Zuri, the mapmaker.", "Pascal, the baker.",
+    "A cello with room inside.", "A teapot nobody pours from.", "A hatbox with a false bottom.",
+    "A birdcage without a bird.", "A globe that opens.", "A loaf, oddly heavy.", "An umbrella with a hollow handle.",
+    "The bridge, in the bow.", "The archive.", "The aviary.", "The theater.", "The engines, in the stern.",
+    "The mailroom.", "The sail loft.", "The baths."]);
+DefConst('kNcKinds, ["Who?", "In what?", "Where?"]);
+
+// The detectives; the first is the player.  Column 5 of what a rival knows
+// stands for the three cards nobody holds.
+DefConst('kNcPlayers, ["You", "Juno", "Kip", "Vesper", "Otis"]);
+DefConst('kNcLetters, ["You", "J", "K", "V", "O"]);
+DefConst('kNcNobody, 5);
+DefConst('kNcLevels, ["Easy", "Medium", "Hard"]);
+
+// The deck plan: 19 by 13 squares of 16 dots
+DefConst('kNcCols, 19);
+DefConst('kNcRows, 13);
+DefConst('kNcCell, 16);
+DefConst('kNcSquares, 247);
+DefConst('kNcRoomCode, 1000);
+DefConst('kNcStart, 123);
+// left, top, right and bottom of each place, in squares
+DefConst('kNcRooms, [[0, 4, 4, 9], [2, 0, 7, 4], [7, 0, 12, 4], [12, 0, 17, 4],
+    [15, 4, 19, 9], [12, 9, 17, 13], [7, 9, 12, 13], [2, 9, 7, 13]]);
+// the gangway squares in front of the doors of each place
+DefConst('kNcDoors, [[118], [80, 82], [84, 86], [88, 90], [128], [164, 166], [160, 162], [156, 158]]);
+// the lift runs between the bridge and the engines
+DefConst('kNcLiftA, 0);
+DefConst('kNcLiftB, 4);
+
+// Pauses in thousandths of a second, so that the rivals can be followed
+DefConst('kNcTurnWait, 1100);
+DefConst('kNcAnswerWait, 800);
+DefConst('kNcLogMax, 60);
+// how often in a hundred a rival heeds who had nothing to show
+DefConst('kNcHeed, [25, 55, 100]);
+
+DefConst('kNcHelpPages, [
+    "The Storm Pearl has vanished aboard the airship Halcyon. Find out who took it, what it is hidden in and where that is stashed.\n\nThere is a card for each of the 7 people, 7 things and 8 places. One of each kind is the answer. The others are dealt to the detectives.\n\nOn your turn roll, then tap a marked square or place. The bridge and the engines are joined by a lift that works with any roll.",
+    "When you enter a place you ask about it, with a person and a thing of your choice. The others answer in turn. The first who holds any of the three cards has to show you one of them, and nobody else sees which.\n\nWhen a rival asks and you hold several of the cards, tap the one you want to show.\n\nYou cannot ask in the same place twice running: go elsewhere first.",
+    "Notes keeps track. Tap a box to change it: a cross for no, a dot for yes, or a question mark. Your own cards and those you are shown are marked for you, and so is everybody who had nothing to show (see Prefs). Log lists all the questions.\n\nWhen you are sure, tap Charge on your turn and pick all three cards. A wrong charge ends the game for you. A rival who is wrong only answers from then on.\n\nTap the deck to hurry the rivals."
+]);
+
+DefConst('kNcAboutText,
+    "Version " & kNcVersion & "\nA mystery aboard the airship Halcyon.\n\n(C) 2026 - Marisa Giancarla\ninfo@newtoncity.org\nhttps://newtoncity.org");
+
+// ---------------------------------------------------------------------
+//  Child view templates
+// ---------------------------------------------------------------------
+
+DefConst('kNcTextView, {
+    _proto: protoStaticText,
+    text: "",
+    viewFont: ROM_fontSystem9,
+    viewJustify: vjLeftH,
+    boxKey: 'status,
+    viewSetupFormScript: func() self.viewBounds := ncBase:Layout().(self.boxKey),
+    viewSetupDoneScript: func() ncBase.views.(self.boxKey) := self
+});
+DefConst('kNcStatusView,  {_proto: kNcTextView, boxKey: 'status,
+    viewFont: ROM_fontSystem10Bold, viewJustify: vjCenterH + oneLineOnly});
+DefConst('kNcMessageView, {_proto: kNcTextView, boxKey: 'message});
+
+DefConst('kNcCanvas, {
+    viewClass: clView,
+    viewFlags: vVisible + vClickable,
+    viewFormat: vfNone,
+    boxKey: 'board,
+    viewSetupFormScript: func() self.viewBounds := ncBase:Layout().(self.boxKey),
+    viewSetupDoneScript: func() ncBase.views.(self.boxKey) := self,
+    viewDrawScript: func() ncBase:DrawCanvas(self, self.boxKey),
+    viewClickScript: func(unit)
+    begin
+        local b := self:GlobalBox();
+        ncBase:CanvasTap(self.boxKey, GetPoint(firstX, unit) - b.left, GetPoint(firstY, unit) - b.top);
+        true;
+    end
+});
+DefConst('kNcBoardView, {_proto: kNcCanvas, boxKey: 'board});
+DefConst('kNcTrayView,  {_proto: kNcCanvas, boxKey: 'tray});
+
+DefConst('kNcButton, {
+    _proto: protoTextButton,
+    text: "",
+    slot: 0,
+    cmd: nil,
+    viewSetupFormScript: func() self.viewBounds := ncBase:Layout().btns[self.slot],
+    viewSetupDoneScript: func() ncBase.views.(self.cmd) := self,
+    buttonClickScript: func() ncBase:Command(self.cmd, self)
+});
+DefConst('kNcBtn0, {_proto: kNcButton, slot: 0, cmd: 'newGame, text: "New"});
+DefConst('kNcBtn1, {_proto: kNcButton, slot: 1, cmd: 'notes,   text: "Notes"});
+DefConst('kNcBtn2, {_proto: kNcButton, slot: 2, cmd: 'left,    text: "Roll"});
+DefConst('kNcBtn3, {_proto: kNcButton, slot: 3, cmd: 'right,   text: "Charge"});
+
+// The standard "i" button in the lower left corner
+DefConst('kNcInfoButton, {
+    _proto: protoInfoButton,
+    viewFlags: vVisible + vClickable,
+    viewJustify: vjCenterH + vjCenterV,
+    viewSetupFormScript: func()
+    begin
+        local vb, w, h, q;
+        inherited:?viewSetupFormScript();   // let the proto set up its icon
+        vb := self.viewBounds;
+        w := vb.right - vb.left;
+        h := vb.bottom - vb.top;
+        if w <= 0 or h <= 0 then
+        begin
+            w := 18;
+            h := 16;
+        end;
+        q := ncBase:Layout();
+        self.viewBounds := RelBounds(q.infoLeft, q.bottomTop + (16 - h) div 2, w, h);
+    end,
+    DoInfoAbout: func() ncBase:ShowPages("NewtonCaper", [kNcAboutText]),
+    DoInfoHelp: func() ncBase:ShowPages("How to play", kNcHelpPages),
+    DoInfoPrefs: func() ncBase:ShowPrefs()
+});
+
+DefConst('kNcCloseBox, {
+    _proto: protoCloseBox,
+    viewJustify: vjParentRightH + vjParentBottomV,
+    viewBounds: {left: -22, top: -24, right: -6, bottom: -6},
+    buttonClickScript: func() ncBase:Close()
+});
+
+DefConst('kNcTextSlip, {
+    _proto: protoFloatNGo,
+    viewJustify: vjParentCenterH + vjParentCenterV,
+    viewBounds: {left: 0, top: 0, right: 290, bottom: 250},
+    viewQuitScript: func()
+    begin
+        ncBase.gTextSlip := nil;
+        ncBase.gPageView := nil;
+        inherited:?viewQuitScript();
+    end,
+    stepChildren: [
+        {_proto: protoStaticText, text: "",
+         viewFont: ROM_fontSystem10Bold,
+         viewBounds: {left: 10, top: 8, right: 280, bottom: 24},
+         viewSetupFormScript: func() self.text := ncBase.gSlipTitle},
+        {_proto: protoStaticText, text: "",
+         viewFont: ROM_fontSystem9,
+         viewJustify: vjLeftH,
+         viewBounds: {left: 10, top: 28, right: 280, bottom: 222},
+         viewSetupFormScript: func() self.text := ncBase.gPages[0],
+         viewSetupDoneScript: func() ncBase.gPageView := self},
+        {_proto: protoTextButton, text: "OK",
+         viewBounds: {left: 10, top: 226, right: 60, bottom: 242},
+         viewSetupFormScript: func() self.text := ncBase:PageButton(),
+         buttonClickScript: func() ncBase:NextPage(self)}
+    ]
+});
+
+// The notebook.  The same window is used to pick the cards for a question
+// or a charge, so that the notes can be seen while choosing.
+DefConst('kNcNoteSlip, {
+    _proto: protoFloatNGo,
+    viewJustify: vjParentCenterH + vjParentCenterV,
+    viewBounds: {left: 0, top: 0, right: 240, bottom: 404},
+    viewSetupFormScript: func()
+    begin
+        self.viewBounds := ncBase:NoteBox('slip);
+        inherited:?viewSetupFormScript();
+    end,
+    viewQuitScript: func()
+    begin
+        ncBase:NotesClosed();
+        inherited:?viewQuitScript();
+    end,
+    stepChildren: [
+        {_proto: protoStaticText, text: "",
+         viewFont: ROM_fontSystem10Bold,
+         viewBounds: {left: 8, top: 6, right: 230, bottom: 20},
+         viewSetupFormScript: func()
+         begin
+             self.viewBounds := ncBase:NoteBox('title);
+             self.text := ncBase:NoteTitle();
+         end,
+         viewSetupDoneScript: func() ncBase.gNoteTitle := self},
+        {viewClass: clView,
+         viewFlags: vVisible + vClickable,
+         viewFormat: vfNone,
+         viewBounds: {left: 6, top: 22, right: 230, bottom: 360},
+         viewSetupFormScript: func() self.viewBounds := ncBase:NoteBox('grid),
+         viewSetupDoneScript: func() ncBase.gNoteView := self,
+         viewDrawScript: func() ncBase:DrawNotes(self),
+         viewClickScript: func(unit)
+         begin
+             local b := self:GlobalBox();
+             ncBase:NoteTap(GetPoint(firstX, unit) - b.left, GetPoint(firstY, unit) - b.top);
+             true;
+         end},
+        {_proto: protoTextButton, text: "Close",
+         viewBounds: {left: 8, top: 366, right: 58, bottom: 380},
+         viewSetupFormScript: func() self.viewBounds := ncBase:NoteBox('close),
+         buttonClickScript: func() ncBase:CloseNotes()},
+        {_proto: protoTextButton, text: "Log",
+         viewBounds: {left: 66, top: 366, right: 116, bottom: 380},
+         viewSetupFormScript: func() self.viewBounds := ncBase:NoteBox('log),
+         buttonClickScript: func() ncBase:ShowLog()},
+        {_proto: protoTextButton, text: "Notes",
+         viewBounds: {left: 124, top: 366, right: 184, bottom: 380},
+         viewSetupFormScript: func()
+         begin
+             self.viewBounds := ncBase:NoteBox('go);
+             self.text := ncBase:NoteButton();
+             // only needed for a question or a charge
+             if ncBase.gNoteMode = 'notes then self.viewFlags := 0;
+         end,
+         buttonClickScript: func() ncBase:NoteGo()}
+    ]
+});
+
+DefConst('kNcPrefsSlip, {
+    _proto: protoFloatNGo,
+    viewJustify: vjParentCenterH + vjParentCenterV,
+    viewBounds: {left: 0, top: 0, right: 220, bottom: 96},
+    viewQuitScript: func()
+    begin
+        ncBase:PrefsApply();
+        ncBase.gPrefsSlip := nil;
+        inherited:?viewQuitScript();
+    end,
+    stepChildren: [
+        {_proto: protoStaticText, text: "NewtonCaper preferences",
+         viewFont: ROM_fontSystem10Bold,
+         viewBounds: {left: 8, top: 6, right: 210, bottom: 20}},
+        {_proto: protoCheckBox, text: "Sound",
+         viewBounds: {left: 8, top: 26, right: 200, bottom: 42},
+         viewSetupFormScript: func()
+         begin
+             self.viewValue := not ncBase.gSoundOff;
+             inherited:?viewSetupFormScript();
+         end,
+         viewSetupDoneScript: func()
+         begin
+             inherited:?viewSetupDoneScript();
+             ncBase.gSoundBox := self;
+         end},
+        {_proto: protoCheckBox, text: "Mark who had nothing to show",
+         viewBounds: {left: 8, top: 46, right: 210, bottom: 62},
+         viewSetupFormScript: func()
+         begin
+             self.viewValue := not ncBase.gPassOff;
+             inherited:?viewSetupFormScript();
+         end,
+         viewSetupDoneScript: func()
+         begin
+             inherited:?viewSetupDoneScript();
+             ncBase.gPassBox := self;
+         end},
+        {_proto: protoTextButton, text: "OK",
+         viewBounds: {left: 8, top: 70, right: 48, bottom: 86},
+         buttonClickScript: func() if ncBase.gPrefsSlip then ncBase.gPrefsSlip:Close()}
+    ]
+});
