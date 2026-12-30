@@ -556,7 +556,7 @@ DefConst('kNcBase, {
         local grid := Array(0, nil);
         local no := Array(0, nil);
         local yes := Array(0, nil);
-        local gone := Array(0, nil);
+        local gone;
         if not g then return nil;
         n := g.n;
         for kind := 0 to 2 do
@@ -577,7 +577,13 @@ DefConst('kNcBase, {
                 y := top + (c - kNcFirst[kind]) * b[2];
                 if self.gNoteMode <> 'notes and self.gPicks[kind] = c then
                     v:DrawShape(MakeRect(b[0], y, b[0] + b[3], y + b[2]), kNcGrayStyle);
-                v:DrawShape(MakeText(kNcNames[c], b[0] + 3, y + (b[2] - 12) div 2, b[0] + b[3], y + (b[2] + 12) div 2), kNcText9);
+                // Somebody holds it, so it isn't the answer.  The line is gray and
+                // under the name, which has to stay readable.
+                gone := nil;
+                for p := 0 to n - 1 do if g.notes[c * 5 + p] = 2 then gone := true;
+                if gone then v:DrawShape(MakeLine(b[0] + 2, y + b[2] div 2, b[0] + b[3] - 8, y + b[2] div 2), kNcGoneStyle);
+                // the Newton's letters sit low in their box, hence the 2
+                v:DrawShape(MakeText(kNcNames[c], b[0] + 3, y + (b[2] - 12) div 2 - 2, b[0] + b[3], y + (b[2] + 12) div 2 - 2), kNcText9);
                 AddArraySlot(grid, MakeLine(b[0], y, right, y));
                 for p := 0 to n - 1 do
                 begin
@@ -589,12 +595,8 @@ DefConst('kNcBase, {
                         AddArraySlot(no, MakeLine(x - 3, y + b[2] div 2 + 3, x + 3, y + b[2] div 2 - 3));
                     end;
                     if m = 2 then
-                    begin
                         AddArraySlot(yes, MakeOval(x - 4, y + b[2] div 2 - 4, x + 5, y + b[2] div 2 + 5));
-                        // somebody holds it, so it isn't the answer
-                        AddArraySlot(gone, MakeLine(b[0] + 2, y + b[2] div 2, b[0] + b[3] - 8, y + b[2] div 2));
-                    end;
-                    if m = 3 then v:DrawShape(MakeText("?", x - b[4] div 2, y + (b[2] - 12) div 2, x + b[4] div 2, y + (b[2] + 12) div 2), kNcTextMid);
+                    if m = 3 then v:DrawShape(MakeText("?", x - b[4] div 2, y + (b[2] - 12) div 2 - 2, x + b[4] div 2, y + (b[2] + 12) div 2 - 2), kNcTextMid);
                 end;
             end;
             y := top + (kNcLast[kind] - kNcFirst[kind] + 1) * b[2];
@@ -603,7 +605,6 @@ DefConst('kNcBase, {
         end;
         v:DrawShape(grid, kNcFaintStyle);
         if Length(no) > 0 then v:DrawShape(no, kNcLineStyle);
-        if Length(gone) > 0 then v:DrawShape(gone, kNcLineStyle);
         if Length(yes) > 0 then v:DrawShape(yes, kNcBlackStyle);
         // the picked cards stand out in black and white too
         if self.gNoteMode <> 'notes then

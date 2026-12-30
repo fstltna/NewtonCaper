@@ -3,6 +3,11 @@
 The version is set in `src/views.ns` (`kNcVersion`) and shown in the About slip.
 When you build a release, set the same number in NTK's Project Settings.
 
+## 0.5.1 (2026-12-29)
+
+- Names in the notebook are easier to read: the line through a card that
+  somebody holds is gray and behind the name, and the names sit higher.
+
 ## 0.5.0 (2026-12-29)
 
 - First version, for testing: one player against two to four rival detectives

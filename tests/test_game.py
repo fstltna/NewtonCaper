@@ -189,7 +189,7 @@ info = next(k for k in n.base[sym('kids')] if n.ip.lookup(k, sym('DoInfoHelp'), 
 def fit(t): lines = sum(max(1, len(textwrap.wrap(l, 50))) for l in t.replace('\r', '\n').split('\n')); assert lines <= 16, (lines, t)
 n.ip.send(info, 'DoInfoHelp', []); shot(n, 'help')
 for i in range(3): fit(n.v('gPageView')[sym('text')]); n.click('Next' if i < 2 else 'OK', n.v('gTextSlip'))
-n.ip.send(info, 'DoInfoAbout', []); assert '0.5.0' in n.v('gPageView')[sym('text')]; n.click('OK', n.v('gTextSlip'))
+n.ip.send(info, 'DoInfoAbout', []); assert '0.5.1' in n.v('gPageView')[sym('text')]; n.click('OK', n.v('gTextSlip'))
 n.ip.send(info, 'DoInfoPrefs', []); shot(n, 'prefs'); n.v('gSoundBox')[sym('viewValue')] = None; n.v('gPassBox')[sym('viewValue')] = None; n.click('OK', n.v('gPrefsSlip')); assert n.v('gSoundOff') and n.v('gPassOff')
 k = n.sounds; new(n, 'Hard', 2); play(n, Sleuth()); assert n.sounds == k; o = G(n, 'owner')
 assert all(G(n, 'notes')[c * 5 + p] != 1 or any(G(n, 'notes')[c * 5 + z] == 2 for z in range(5)) for c in range(22) for p in (1, 2)), 'passes marked although switched off'

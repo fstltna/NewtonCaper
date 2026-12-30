@@ -16,7 +16,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kNcVersion, "0.5.0");
+DefConst('kNcVersion, "0.5.1");
 
 DefConst('kNcFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kNcHullStyle,  {penSize: 2, penPattern: vfBlack, fillPattern: kRGB_Gray4});
@@ -31,6 +31,7 @@ DefConst('kNcLightStyle, {penSize: 1, penPattern: vfWhite, fillPattern: vfWhite}
 DefConst('kNcGrayStyle,  {penSize: 1, penPattern: kRGB_Gray3, fillPattern: kRGB_Gray3});
 DefConst('kNcLineStyle,  {penSize: 1, penPattern: vfBlack});
 DefConst('kNcFaintStyle, {penSize: 1, penPattern: kRGB_Gray6});
+DefConst('kNcGoneStyle,  {penSize: 1, penPattern: kRGB_Gray5});
 DefConst('kNcMarkStyle,  {penSize: 2, penPattern: vfBlack});
 DefConst('kNcRingStyle,  {penSize: 3, penPattern: vfBlack, fillPattern: vfNone});
 DefConst('kNcText9,      {font: ROM_fontSystem9});
