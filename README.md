@@ -1,6 +1,6 @@
 # NewtonCaper
 
-Version 0.5.1, for testing. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+Version 0.5.2, for testing. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 A mystery for the MessagePad 2000/2100 (Newton OS 2.1). The Storm Pearl has vanished aboard the airship *Halcyon*. Find out who took it, what it is hidden in and where that is stashed, before two to four rival detectives do.
 
@@ -73,7 +73,7 @@ Build [tntk](https://github.com/ekoeppen/tntk) with `pkg/newt0-fixes.patch` appl
 
 `python3 tests/test_game.py` plays whole games with the pen in a simulated Newton. It checks the moves against a second copy of the deck, that whatever a rival concludes is true and never uses cards it hasn't seen, and that a game survives closing at every stage. With `-p` it tests the compiled package.
 
-It runs in Einstein, where testing has begun.
+A whole game has been played in Einstein, and it works there upright and sideways.
 
 **Not tested yet:** a real Newton, and building in NTK. Please look out for:
 

@@ -16,7 +16,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kNcVersion, "0.5.1");
+DefConst('kNcVersion, "0.5.2");
 
 DefConst('kNcFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kNcHullStyle,  {penSize: 2, penPattern: vfBlack, fillPattern: kRGB_Gray4});
@@ -1981,7 +1981,8 @@ DefConst('kNcBase, {
             return nil;
         end;
         v:DrawShape(MakeOval(x, y, x + 14, y + 14), kNcWhiteStyle);
-        v:DrawShape(MakeText(kNcLetters[p], x, y + 1, x + 14, y + 13), kNcTextMid);
+        // bold, and higher than it seems: the Newton's letters sit low in their box
+        v:DrawShape(MakeText(kNcLetters[p], x, y - 1, x + 14, y + 11), kNcTextHead);
         nil;
     end,
 

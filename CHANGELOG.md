@@ -3,6 +3,10 @@
 The version is set in `src/views.ns` (`kNcVersion`) and shown in the About slip.
 When you build a release, set the same number in NTK's Project Settings.
 
+## 0.5.2 (2026-12-29)
+
+- The letters on the rivals' tokens are bold and in the middle of the circle.
+
 ## 0.5.1 (2026-12-29)
 
 - Names in the notebook are easier to read: the line through a card that
