@@ -1,6 +1,6 @@
 # NewtonCaper
 
-Version 0.5.2, for testing. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 A mystery for the MessagePad 2000/2100 (Newton OS 2.1). The Storm Pearl has vanished aboard the airship *Halcyon*. Find out who took it, what it is hidden in and where that is stashed, before two to four rival detectives do.
 

@@ -16,7 +16,7 @@
 // =====================================================================
 
 // Version shown in About. Bumped with every change; see CHANGELOG.md.
-DefConst('kNcVersion, "0.5.2");
+DefConst('kNcVersion, "1.0.0");
 
 DefConst('kNcFrameStyle, {penSize: 2, penPattern: vfBlack, fillPattern: vfWhite});
 DefConst('kNcHullStyle,  {penSize: 2, penPattern: vfBlack, fillPattern: kRGB_Gray4});
